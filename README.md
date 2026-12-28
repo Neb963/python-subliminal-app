@@ -6,14 +6,14 @@ The compositor-facing implementation remains deliberately small: GTK4 + PyGObjec
 
 ## Current release
 
-**1.6.0**
+**1.7.0**
 
-Version 1.6.0 integrates the responsive/native UI refinement pass with comprehensive stability, overlay, rendering, config, and lifecycle bug fixes. It keeps the top toolbar on one stable line across the supported window range, separates navigation buttons cleanly, prevents pane/header clipping in non-maximized windows, contains pathological long text inside preview/overlay bounds, minimizes routine scrollbars, compacts and aligns the Properties inspector, makes long names/paths safe, and makes the editor preview follow the target monitor's aspect ratio and scale — while preserving all audit fixes for overlay lifecycle, HiDPI media rasterization, Pango alpha handling, async dialog safety, atomic persistence, and clean GTK4 shutdown.
+Version 1.7.0 adds frame-clock break mode (`Frames` alongside wall-clock `Seconds` in Timing) so breaks between flashes can run down to a single display frame (e.g., 8.33 ms at 120 Hz) without per-flash layer-shell unmap/remap overhead or wall-clock timer jitter. In frame-break mode the click-through overlay stays mapped across consecutive cycles using a transparent drawing surface (`_BlankCanvas`) driven by `GdkFrameClock::after-paint`, while seconds mode, paused/stopped states, and single-shot test flashes continue to unmap cleanly.
 
 ## Features
 
 - Frame-synchronized flash duration using GTK's compositor-driven frame clock.
-- Configurable break between flashes.
+- Configurable break between flashes in wall-clock seconds (`0.1–3600 s`) or display frames (`1–3600` frames) driven by GTK's compositor frame clock.
 - Random or sequential scene selection.
 - Organizational folders for scenes.
 - Mandatory editable names for scenes and layers.
@@ -112,7 +112,7 @@ Folder selection/movement is deliberately isolated from renderer rebuilding. The
 
 The center pane previews the selected scene using the active/selected monitor's aspect ratio and dimensions.
 
-The preview is hidden until its first complete layout is calculated. Property edits are debounced, so intermediate children at `(0, 0)` are never intentionally exposed. Preview scale is derived from the real preview allocation and target monitor rather than using a fixed editor scale.
+The preview is now hidden until its first complete layout is calculated. Property edits are debounced, so intermediate children at `(0, 0)` are never intentionally exposed. Preview scale is derived from the real preview allocation and target monitor rather than using a fixed editor scale.
 
 **Reroll** chooses another randomized placement without modifying saved fixed coordinates.
 
@@ -213,7 +213,7 @@ reveal
 
 For the real overlay, the native window maps at opacity 0. Layout is recalculated against the actual mapped GTK allocation, and only then is the overlay revealed and frame counting started. This avoids an incorrect first visible frame under display scaling.
 
-During breaks the layer-shell surface is fully unmapped. That is intentional: it prevents KWin from retaining the previous committed overlay buffer.
+During wall-clock **Seconds** breaks (as well as paused/stopped states and after a single-shot **Test** flash), the layer-shell surface is fully unmapped so KWin removes it from composition. In **Frames** break mode, the click-through surface remains mapped across consecutive cycles and switches to a transparent drawing surface (`_BlankCanvas`) that commits a fresh blank buffer on every break frame so KWin cannot retain the previously submitted flash buffer.
 
 ### Large media
 
@@ -233,7 +233,12 @@ Flash duration is frame-based rather than pretending the compositor can provide 
 | 120 Hz | 8.33 ms | 16.67 ms | 25.00 ms |
 | 144 Hz | 6.94 ms | 13.89 ms | 20.83 ms |
 
-The **break after flash** remains ordinary wall-clock seconds.
+**Break after flash** supports two units:
+
+- **Seconds** (default, `0.1–3600 s`): wall-clock pause between flashes; the overlay unmaps during every break.
+- **Frames** (`1–3600` frames): synchronized to the display frame clock via `GdkFrameClock::after-paint`; the click-through overlay stays mapped and transparent between flashes, eliminating per-flash remap latency and wall-clock jitter so short breaks can run down to 1 display frame (for example, 1 frame visible + 1 frame break ≈ 16.67 ms / 60.0 flashes/s at 120 Hz).
+
+The Timing page displays per-monitor visible duration, break duration, full cycle time, and effective flash rate automatically. Running with `subliminal --debug` logs monotonic `dt` cycle deltas in `~/.local/state/subliminal/subliminal.log` for live pacing verification.
 
 ## Import / export
 
@@ -245,13 +250,13 @@ The **break after flash** remains ordinary wall-clock seconds.
 - text/image properties;
 - background/alignment;
 - fixed/random positioning;
-- timing;
+- timing (including break unit and frame count);
 - display selection;
 - startup preferences.
 
 Image files themselves are not embedded. Image layers retain filesystem paths.
 
-Schema 4/v1.3 configurations are automatically migrated to schema 5; text backgrounds default off and alignment defaults to left.
+Schema 4/v1.3 configurations are automatically migrated to schema 5; text backgrounds default off and alignment defaults to left. Existing schema 5 configurations without `break_unit` or `break_frames` remain compatible and default to `seconds` and `2` frames.
 
 ## Configuration and logs
 
@@ -287,7 +292,7 @@ The core job covers:
 
 - config migrations;
 - import/export;
-- scheduler lifecycle;
+- scheduler lifecycle (seconds and frame-break modes);
 - thousands of randomized layout/bounds combinations;
 - oversized/tiny geometry;
 - Python compilation;
