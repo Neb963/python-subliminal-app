@@ -426,13 +426,19 @@ class OverlayWindow:
         self.window.set_opacity(1.0)
         self.window.queue_draw()
 
-        clock = self.window.get_frame_clock()
-        if clock is not None:
-            self._after_paint_clock = clock
-            self._after_paint_handler = clock.connect(
-                "after-paint",
-                self._on_after_paint,
-            )
+        # Only drive transitions from after-paint when keeping the surface
+        # mapped (staging widget swaps for the next VSync). Unmapping inside
+        # after-paint would tear down the Wayland surface before the final
+        # committed frame is scanned out, so unmapped seconds/test flashes
+        # continue counting via the next-VSync tick callback.
+        if keep_mapped:
+            clock = self.window.get_frame_clock()
+            if clock is not None:
+                self._after_paint_clock = clock
+                self._after_paint_handler = clock.connect(
+                    "after-paint",
+                    self._on_after_paint,
+                )
         self._tick_id = self.window.add_tick_callback(self._on_tick)
 
         refresh = self.monitor_info.refresh_hz or 60.0
@@ -523,8 +529,9 @@ class OverlayWindow:
             self.window.queue_draw()
             return GLib.SOURCE_CONTINUE
 
-        # Fallback if get_frame_clock() returned None: tick callbacks run in
-        # GTK's Update phase before Paint, so skip the first tick.
+        # Tick callbacks run in GTK's Update phase before Paint, so skip the
+        # first tick (it prepares the first presented frame) and unmap/advance
+        # on subsequent ticks after each frame has been presented.
         if not self._first_tick_seen:
             self._first_tick_seen = True
             self.window.queue_draw()
