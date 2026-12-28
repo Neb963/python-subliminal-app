@@ -112,7 +112,7 @@ Folder selection/movement is deliberately isolated from renderer rebuilding. The
 
 The center pane previews the selected scene using the active/selected monitor's aspect ratio and dimensions.
 
-The preview is now hidden until its first complete layout is calculated. Property edits are debounced, so intermediate children at `(0, 0)` are never intentionally exposed. Preview scale is derived from the real preview allocation and target monitor rather than using a fixed editor scale.
+The preview is hidden until its first complete layout is calculated. Property edits are debounced, so intermediate children at `(0, 0)` are never intentionally exposed. Preview scale is derived from the real preview allocation and target monitor rather than using a fixed editor scale.
 
 **Reroll** chooses another randomized placement without modifying saved fixed coordinates.
 
