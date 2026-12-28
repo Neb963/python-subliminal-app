@@ -1,8 +1,10 @@
 from subliminal.model import (
     _valid_color,
     config_from_dict,
+    config_to_dict,
     default_config,
     normalize_config,
+    validate_config,
 )
 
 
@@ -20,6 +22,8 @@ def test_config_round_trip_defaults_and_clamping() -> None:
     })
     layer = cfg.scenes[0].layers[0]
     assert cfg.schedule.break_ms == 1000
+    assert cfg.schedule.break_unit == "seconds"
+    assert cfg.schedule.break_frames == 2
     assert cfg.schedule.visible_frames == 3
     assert layer.opacity == 1.0
     assert layer.position.x == 0.0
@@ -141,3 +145,35 @@ def test_normalize_handles_non_finite_floats() -> None:
     assert layer.opacity == 0.65
     assert layer.position.x == 0.5
     assert layer.position.y == 0.5
+
+
+def test_frame_break_config_round_trip_and_clamping() -> None:
+    cfg = default_config()
+    cfg.schedule.break_unit = "frames"
+    cfg.schedule.break_frames = 1
+    cfg.schedule.visible_frames = 1
+    reloaded = config_from_dict(config_to_dict(cfg))
+    assert reloaded.schedule.break_unit == "frames"
+    assert reloaded.schedule.break_frames == 1
+    assert reloaded.schedule.visible_frames == 1
+    assert not validate_config(reloaded)
+
+    clamped = config_from_dict({
+        "schedule": {
+            "break_unit": "milliseconds",
+            "break_frames": 0,
+        },
+        "scenes": [{"name": "A", "layers": [{"kind": "text"}]}],
+    })
+    assert clamped.schedule.break_unit == "seconds"
+    assert clamped.schedule.break_frames == 1
+
+    upper = config_from_dict({
+        "schedule": {
+            "break_unit": "frames",
+            "break_frames": 99999,
+        },
+        "scenes": [{"name": "A", "layers": [{"kind": "text"}]}],
+    })
+    assert upper.schedule.break_unit == "frames"
+    assert upper.schedule.break_frames == 3600

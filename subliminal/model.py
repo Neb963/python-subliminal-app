@@ -13,6 +13,7 @@ Anchor = Literal[
     "bottom-left", "bottom", "bottom-right",
 ]
 SelectionMode = Literal["random", "sequential"]
+BreakUnit = Literal["seconds", "frames"]
 DisplayMode = Literal["all", "selected"]
 TextAlignment = Literal["left", "center", "right"]
 
@@ -127,6 +128,8 @@ class Scene:
 @dataclass(slots=True)
 class ScheduleConfig:
     break_ms: int = 5000
+    break_unit: BreakUnit = "seconds"
+    break_frames: int = 2
     visible_frames: int = 3
     selection: SelectionMode = "random"
 
@@ -306,6 +309,15 @@ def config_from_dict(data: dict) -> AppConfig:
                 schedule_data.get("break_ms", schedule_data.get("interval_ms", 5000)),
                 5000,
             ),
+            break_unit=(
+                schedule_data.get("break_unit", "seconds")
+                if schedule_data.get("break_unit", "seconds") in {"seconds", "frames"}
+                else "seconds"
+            ),
+            break_frames=_finite_int(
+                schedule_data.get("break_frames", 2),
+                2,
+            ),
             visible_frames=_finite_int(
                 schedule_data.get("visible_frames", default_frames),
                 default_frames,
@@ -340,6 +352,11 @@ def config_to_dict(config: AppConfig) -> dict:
 def normalize_config(config: AppConfig) -> None:
     config.version = 5
     config.schedule.break_ms = max(100, _finite_int(config.schedule.break_ms, 5000))
+    if config.schedule.break_unit not in {"seconds", "frames"}:
+        config.schedule.break_unit = "seconds"
+    config.schedule.break_frames = max(
+        1, min(3600, _finite_int(config.schedule.break_frames, 2))
+    )
     config.schedule.visible_frames = max(
         1, min(120, _finite_int(config.schedule.visible_frames, 3))
     )
@@ -406,6 +423,10 @@ def validate_config(config: AppConfig, *, strict_media: bool = True) -> list[str
     errors: list[str] = []
     if config.schedule.break_ms <= 0:
         errors.append("Break between flashes must be positive.")
+    if config.schedule.break_unit not in {"seconds", "frames"}:
+        errors.append("Break unit must be 'seconds' or 'frames'.")
+    if config.schedule.break_frames <= 0:
+        errors.append("Break frame count must be positive.")
     if config.schedule.visible_frames <= 0:
         errors.append("Visible frame count must be positive.")
     if not config.scenes:

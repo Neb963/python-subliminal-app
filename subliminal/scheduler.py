@@ -6,6 +6,8 @@ from enum import Enum
 
 from .model import AppConfig, Scene
 
+EMPTY_SCENE_POLL_MS = 500
+
 
 class SchedulerState(str, Enum):
     STOPPED = "stopped"
@@ -20,7 +22,7 @@ class Scheduler:
     def __init__(
         self,
         get_config: Callable[[], AppConfig],
-        present_scene: Callable[[Scene, int, Callable[[], None]], None],
+        present_scene: Callable[..., None],
         cancel_presentation: Callable[[], None],
         timer_add: Callable[[int, Callable[[], bool]], int],
         source_remove: Callable[[int], None],
@@ -62,7 +64,7 @@ class Scheduler:
         self._cancel_timer()
         self._cancel_active_presentation()
         self._set_state(SchedulerState.WAITING)
-        if immediate:
+        if immediate or self._get_config().schedule.break_unit == "frames":
             self._begin_flash()
         else:
             self._schedule_break()
@@ -132,19 +134,40 @@ class Scheduler:
     def _begin_flash(self) -> None:
         if self._state not in {SchedulerState.WAITING, SchedulerState.VISIBLE}:
             return
+        cfg = self._get_config()
         scene = self._choose_scene()
         if scene is None:
+            self._cancel_active_presentation()
             self._set_state(SchedulerState.WAITING)
-            self._schedule_break()
+            if cfg.schedule.break_unit == "frames":
+                self._timer_id = self._timer_add(
+                    EMPTY_SCENE_POLL_MS,
+                    self._on_break_elapsed,
+                )
+            else:
+                self._schedule_break()
             return
+
         self._set_state(SchedulerState.VISIBLE)
+        self._presentation_generation += 1
         generation = self._presentation_generation
-        frames = max(1, self._get_config().schedule.visible_frames)
-        self._present_scene(
-            scene,
-            frames,
-            lambda: self._on_flash_finished(generation),
-        )
+        frames = max(1, cfg.schedule.visible_frames)
+        if cfg.schedule.break_unit == "frames":
+            break_frames = max(1, cfg.schedule.break_frames)
+            self._present_scene(
+                scene,
+                frames,
+                lambda: self._on_frame_cycle_finished(generation),
+                break_frames=break_frames,
+                keep_mapped=True,
+                on_visible_ended=lambda: self._on_visible_ended(generation),
+            )
+        else:
+            self._present_scene(
+                scene,
+                frames,
+                lambda: self._on_flash_finished(generation),
+            )
 
     def _on_flash_finished(self, generation: int) -> None:
         if generation != self._presentation_generation:
@@ -153,6 +176,24 @@ class Scheduler:
             return
         self._set_state(SchedulerState.WAITING)
         self._schedule_break()
+
+    def _on_visible_ended(self, generation: int) -> None:
+        if generation != self._presentation_generation:
+            return
+        if self._state != SchedulerState.VISIBLE or self._test_flash_active:
+            return
+        self._set_state(SchedulerState.WAITING)
+
+    def _on_frame_cycle_finished(self, generation: int) -> None:
+        if generation != self._presentation_generation:
+            return
+        if not self.running:
+            return
+        if self._get_config().schedule.break_unit != "frames":
+            self._set_state(SchedulerState.WAITING)
+            self._schedule_break()
+            return
+        self._begin_flash()
 
     def _choose_scene(self) -> Scene | None:
         config = self._get_config()
