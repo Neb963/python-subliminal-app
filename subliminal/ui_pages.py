@@ -45,7 +45,7 @@ class TimingPage(Gtk.Box):
         self.append(refresh_section)
 
         controls = Gtk.Grid(column_spacing=12, row_spacing=4)
-        controls.set_column_homogeneous(True)
+        controls.set_column_homogeneous(False)
         controls.set_halign(Gtk.Align.START)
         controls.set_hexpand(False)
         self.append(controls)
@@ -64,31 +64,53 @@ class TimingPage(Gtk.Box):
         controls.attach(order_label, 2, 0, 1, 1)
 
         self.visible_frames = Gtk.SpinButton.new_with_range(1, 120, 1)
-        self.visible_frames.set_width_chars(8)
+        self.visible_frames.set_width_chars(7)
+
         self.break_seconds = Gtk.SpinButton.new_with_range(0.1, 3600, 0.1)
         self.break_seconds.set_digits(1)
-        self.break_seconds.set_width_chars(10)
+        self.break_seconds.set_width_chars(8)
+
+        self.break_frames = Gtk.SpinButton.new_with_range(1, 3600, 1)
+        self.break_frames.set_width_chars(8)
+
+        self.break_value_stack = Gtk.Stack()
+        self.break_value_stack.set_hhomogeneous(True)
+        self.break_value_stack.set_vhomogeneous(True)
+        self.break_value_stack.set_transition_type(Gtk.StackTransitionType.NONE)
+        self.break_value_stack.add_named(self.break_seconds, "seconds")
+        self.break_value_stack.add_named(self.break_frames, "frames")
+
+        self.break_unit = Gtk.DropDown.new_from_strings(["Seconds", "Frames"])
+
+        break_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+        break_box.append(self.break_value_stack)
+        break_box.append(self.break_unit)
+
         self.selection = Gtk.DropDown.new_from_strings(["Random", "Sequential"])
         controls.attach(self.visible_frames, 0, 1, 1, 1)
-        controls.attach(self.break_seconds, 1, 1, 1, 1)
+        controls.attach(break_box, 1, 1, 1, 1)
         controls.attach(self.selection, 2, 1, 1, 1)
 
-        units = Gtk.Label(
+        self.units = Gtk.Label(
             label="Frames are synchronized to the display. Break time is in seconds."
         )
-        units.add_css_class("dim-label")
-        units.set_xalign(0.0)
-        units.set_wrap(True)
-        self.append(units)
+        self.units.add_css_class("dim-label")
+        self.units.set_xalign(0.0)
+        self.units.set_wrap(True)
+        self.units.set_max_width_chars(80)
+        self.append(self.units)
 
         self.hint = Gtk.Label()
         self.hint.set_xalign(0.0)
         self.hint.set_wrap(True)
+        self.hint.set_max_width_chars(80)
         self.hint.set_selectable(True)
         self.hint.add_css_class("dim-label")
         self.append(self.hint)
 
         self.break_seconds.connect("value-changed", self._changed)
+        self.break_frames.connect("value-changed", self._changed)
+        self.break_unit.connect("notify::selected", self._changed)
         self.visible_frames.connect("value-changed", self._changed)
         self.selection.connect("notify::selected", self._changed)
 
@@ -96,6 +118,10 @@ class TimingPage(Gtk.Box):
         self._loading = True
         cfg = self.controller.config.schedule
         self.break_seconds.set_value(cfg.break_ms / 1000.0)
+        self.break_frames.set_value(cfg.break_frames)
+        unit = "frames" if cfg.break_unit == "frames" else "seconds"
+        self.break_unit.set_selected(1 if unit == "frames" else 0)
+        self.break_value_stack.set_visible_child_name(unit)
         self.visible_frames.set_value(cfg.visible_frames)
         self.selection.set_selected(0 if cfg.selection == "random" else 1)
         self._loading = False
@@ -103,6 +129,17 @@ class TimingPage(Gtk.Box):
 
     def _refresh_summary(self) -> None:
         cfg = self.controller.config.schedule
+        frame_break = cfg.break_unit == "frames"
+        if frame_break:
+            self.units.set_label(
+                "Visible duration and break are both synchronized to the display frame clock. "
+                "The click-through overlay stays mapped and transparent between flashes."
+            )
+        else:
+            self.units.set_label(
+                "Frames are synchronized to the display. Break time is in wall-clock seconds."
+            )
+
         monitors = self.controller.overlay.monitors()
         refreshes = [
             (m.connector, m.refresh_hz)
@@ -112,10 +149,21 @@ class TimingPage(Gtk.Box):
         if not refreshes:
             hz = 60.0
             self.refresh_value.set_label("Not detected (60 Hz reference)")
-            ms = cfg.visible_frames * 1000.0 / hz
-            self.hint.set_label(
-                f"{cfg.visible_frames} frame(s) at 60 Hz ≈ {ms:.1f} ms visible."
-            )
+            frame_ms = 1000.0 / hz
+            visible_ms = cfg.visible_frames * frame_ms
+            if frame_break:
+                break_ms = cfg.break_frames * frame_ms
+                cycle_ms = visible_ms + break_ms
+                rate = 1000.0 / cycle_ms
+                self.hint.set_label(
+                    f"60 Hz reference: visible {cfg.visible_frames} frame(s) ≈ {visible_ms:.2f} ms · "
+                    f"break {cfg.break_frames} frame(s) ≈ {break_ms:.2f} ms · "
+                    f"cycle ≈ {cycle_ms:.2f} ms ({rate:.1f} flashes/s)."
+                )
+            else:
+                self.hint.set_label(
+                    f"{cfg.visible_frames} frame(s) at 60 Hz ≈ {visible_ms:.1f} ms visible."
+                )
             return
 
         self.refresh_value.set_label(
@@ -128,19 +176,39 @@ class TimingPage(Gtk.Box):
         for connector, hz in refreshes:
             frame_ms = 1000.0 / hz
             visible_ms = cfg.visible_frames * frame_ms
-            lines.append(
-                f"{connector}: 1 frame ≈ {frame_ms:.2f} ms; "
-                f"{cfg.visible_frames} frame(s) ≈ {visible_ms:.1f} ms."
-            )
+            if frame_break:
+                break_ms = cfg.break_frames * frame_ms
+                cycle_ms = visible_ms + break_ms
+                rate = 1000.0 / cycle_ms
+                lines.append(
+                    f"{connector}: visible {cfg.visible_frames} frame(s) ≈ {visible_ms:.2f} ms · "
+                    f"break {cfg.break_frames} frame(s) ≈ {break_ms:.2f} ms · "
+                    f"cycle ≈ {cycle_ms:.2f} ms ({rate:.1f} flashes/s)."
+                )
+            else:
+                lines.append(
+                    f"{connector}: 1 frame ≈ {frame_ms:.2f} ms; "
+                    f"{cfg.visible_frames} frame(s) ≈ {visible_ms:.1f} ms."
+                )
         self.hint.set_label("\n".join(lines))
 
     def _changed(self, *_args) -> None:
         if self._loading:
             return
         cfg = self.controller.config.schedule
+        cfg.break_unit = (
+            "frames"
+            if self.break_unit.get_selected() == 1
+            else "seconds"
+        )
+        self.break_value_stack.set_visible_child_name(cfg.break_unit)
         cfg.break_ms = max(
             100,
             round(self.break_seconds.get_value() * 1000),
+        )
+        cfg.break_frames = max(
+            1,
+            min(3600, self.break_frames.get_value_as_int()),
         )
         cfg.visible_frames = max(
             1,
